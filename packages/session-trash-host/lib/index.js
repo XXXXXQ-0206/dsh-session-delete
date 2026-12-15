@@ -34,6 +34,26 @@ try {
   };
 }
 
+// The backend owns decompression and validation. Never parse a failed or
+// empty logical read as raw JSONL.
+async function readSessionEvents(persistence, id) {
+  let stored;
+  if (typeof persistence?.open === 'function') {
+    const handle = await persistence.open(id, 'read');
+    try {
+      stored = await handle.read();
+    } finally {
+      await handle.close();
+    }
+  } else if (typeof persistence?.inspect === 'function') {
+    stored = await persistence.inspect(id);
+  } else {
+    return undefined; // Legacy file-only host.
+  }
+  if (!Array.isArray(stored?.events)) throw new Error('Invalid session events');
+  return stored.events;
+}
+
 /**
  * DSH 0.1 returned a log path string from findLog/locate. DSH 0.2 returns a
  * generation descriptor ({ sourcePath, currentPath }) instead. Normalize both
@@ -421,7 +441,7 @@ function patchWorkspaceRegistry(registry, ctx) {
       // Persistence list fallback
     }
 
-    const byId = new Map(headers.map((h) => [h.id, h]));
+    const byId = new Map(headers.map((row) => row.header ?? row).map((h) => [h.id, h]));
 
     const workspaceBySession = new Map();
     const entities = registry.entities;
@@ -445,7 +465,7 @@ function patchWorkspaceRegistry(registry, ctx) {
 
         let archivedAt = Date.now();
         let fileSize = 0;
-        let turnCount = 0;
+        let turnCount = null;
         let derivedTitle = '';
 
         try {
@@ -459,11 +479,12 @@ function patchWorkspaceRegistry(registry, ctx) {
               fileSize = fileStat.size;
             }
           }
-          // 使用 persistence.inspect() 读取已解压的会话事件（DSH 默认启用 Zstd 压缩，
-          // 直接 readFile 读到的是二进制数据，无法解析为 JSON）。
-          const stored = await persistence?.inspect?.(sessionId).catch(() => undefined);
-          if (stored && Array.isArray(stored.events)) {
-            const events = stored.events;
+        } catch {
+          // A missing physical path does not prevent a logical read.
+        }
+        try {
+          const events = await readSessionEvents(persistence, sessionId);
+          if (events) {
             // 统计 turn/start 事件数量作为真实对话轮数
             turnCount = events.filter((e) => e.type === 'turn/start').length;
             // 提取第一条真实用户消息作为衍生标题（过滤掉系统上下文等非用户输入）
@@ -664,7 +685,7 @@ function registerRoutes(ctx) {
   async function allSessions() {
     const headers = (await persistence?.list?.()) ?? [];
     const archived = registry?.requireState?.()?.archivedSessionIds ?? [];
-    const byId = new Map(headers.map((h) => [h.id, h]));
+    const byId = new Map(headers.map((row) => row.header ?? row).map((h) => [h.id, h]));
     const wsBySession = new Map();
     const entities = registry?.entities;
     if (entities) {
@@ -779,9 +800,6 @@ function registerRoutes(ctx) {
         const sessionId = url.searchParams.get('sessionId');
         if (!sessionId) throw httpError(400, 'BAD_REQUEST', 'sessionId is required');
 
-        const logPath = resolveLogPath(
-          typeof persistence?.findLog === 'function' ? await persistence.findLog(sessionId) : undefined,
-        );
         const messages = [];
 
         /** 提取 ContentBlock[] 中的文本块并连接（text-only blocks）。 */
@@ -869,47 +887,39 @@ function registerRoutes(ctx) {
           return extractAnyText(obj.content ?? obj.text ?? obj.prompt ?? obj.message ?? obj.query ?? obj.payload ?? obj);
         }
 
-        // 优先使用 persistence.inspect() 读取已解压的会话事件
-        // （DSH 默认启用 Zstd 压缩，直接 readFile 读到的是二进制数据）。
-        try {
-          const stored = await persistence?.inspect?.(sessionId).catch(() => undefined);
-          if (stored && Array.isArray(stored.events)) {
-            for (const event of stored.events) {
-              if (event.type === 'user/message') {
-                // 只保留 source.kind === 'user' 的真实用户输入，
-                // 排除 plugin 注入的上下文（skills、系统上下文、工具结果等）
-                const sourceKind = event.data?.source?.kind;
-                if (sourceKind && sourceKind !== 'user') continue;
-                // 用户消息：提取 ContentBlock[] 中的 text 块，过滤掉系统上下文
-                const content = extractUserText(event.data?.content);
-                if (content) {
-                  messages.push({
-                    role: 'user',
-                    content,
-                    timestamp: event.createdAt || Date.now(),
-                  });
-                }
-              } else if (event.type === 'assistant/message') {
-                // 助手消息：只取 text 块，过滤掉 reasoning 思考块、tool-call 等
-                const content = extractAssistantText(event.data?.message?.content);
-                if (content) {
-                  messages.push({
-                    role: 'assistant',
-                    content,
-                    timestamp: event.createdAt || Date.now(),
-                  });
-                }
+        const events = await readSessionEvents(persistence, sessionId).catch(() => {
+          throw httpError(500, 'SESSION_READ_FAILED', '无法读取会话记录');
+        });
+        if (events) {
+          for (const event of events) {
+            if (event.type === 'user/message') {
+              // 只保留 source.kind === 'user' 的真实用户输入，
+              // 排除 plugin 注入的上下文（skills、系统上下文、工具结果等）
+              const sourceKind = event.data?.source?.kind;
+              if (sourceKind && sourceKind !== 'user') continue;
+              // 用户消息：提取 ContentBlock[] 中的 text 块，过滤掉系统上下文
+              const content = extractUserText(event.data?.content);
+              if (content) {
+                messages.push({
+                  role: 'user',
+                  content,
+                  timestamp: event.time ?? event.createdAt ?? Date.now(),
+                });
+              }
+            } else if (event.type === 'assistant/message') {
+              // 助手消息：只取 text 块，过滤掉 reasoning 思考块、tool-call 等
+              const content = extractAssistantText(event.data?.message?.content);
+              if (content) {
+                messages.push({
+                  role: 'assistant',
+                  content,
+                  timestamp: event.time ?? event.createdAt ?? Date.now(),
+                });
               }
             }
           }
-        } catch {
-          // inspect 失败后回退到直接读取日志文件（兼容未压缩的日志）
-        }
-
-        // 回退方案：直接读取日志文件（仅当 inspect 未返回任何消息时）
-        if (messages.length === 0) {
-          // 广谱搜寻日志文件路径（兼容活跃日志、回收站归档日志及 profiles 目录）
-          let resolvedLogPath = logPath;
+        } else {
+          let resolvedLogPath = resolveLogPath(await persistence?.findLog?.(sessionId));
           if (!resolvedLogPath && typeof persistence?.locate === 'function') {
             try {
               const loc = persistence.locate({ id: sessionId });

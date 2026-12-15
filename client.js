@@ -664,6 +664,7 @@ window.__ModuleLoader__.load({
           const res = await api(ctx, `${API_PREFIX}/messages?sessionId=${encodeURIComponent(session.sessionId)}`);
           setPreviewMessages(res?.messages ?? []);
         } catch (err) {
+          setPreviewMessages(null);
           showToastLayer(`获取会话记录失败: ${err.message}`);
         } finally {
           setPreviewLoading(false);
@@ -878,7 +879,7 @@ window.__ModuleLoader__.load({
                           // Metadata Row (时间, 轮数, 容量 Badge)
                           h('div', { className: 'dsh-trash-card-meta' },
                             h('span', { className: 'dsh-trash-card-meta-item' }, formatTime(item.archivedAt)),
-                            h('span', { className: 'dsh-trash-card-meta-item' }, `${item.turnCount ?? 0} 轮对话`),
+                            h('span', { className: 'dsh-trash-card-meta-item' }, item.turnCount == null ? '轮数未知' : `${item.turnCount} 轮对话`),
                             h('span', { className: 'dsh-trash-badge' },
                               renderDiskIcon({ className: 'dsh-trash-icon-badge' }),
                               formatFileSize(item.fileSize)
@@ -937,6 +938,8 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dsh-trash-preview-body' },
                 previewLoading
                   ? h('div', { className: 'dsh-trash-preview-state' }, '正在读取历史对话记录...')
+                  : previewMessages === null
+                  ? h('div', { className: 'dsh-trash-preview-state' }, '无法读取会话记录')
                   : previewMessages.length === 0
                   ? h('div', { className: 'dsh-trash-preview-state' }, '暂无对话记录')
                   : previewMessages.map((msg, index) =>

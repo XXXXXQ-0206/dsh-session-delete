@@ -255,6 +255,66 @@ describe('Session Trash Host HTTP Routes', () => {
     assert.deepStrictEqual(mockCtx.workspaceRegistry.requireState().archivedSessionIds, []);
   });
 
+  async function preview() {
+    const res = jsonResponse();
+    const req = request('GET');
+    req.url = '/api/session-trash/messages?sessionId=sess-1';
+    await handlerFor('/api/session-trash/messages')(req, res);
+    return res;
+  }
+
+  test('DSH read handles provide turns and filtered messages without a log path', async () => {
+    const calls = [];
+    const persistence = mockCtx.sessionPersistence;
+    persistence.list = async () => [{ header: { id: 'sess-1', title: 'Synthetic' } }];
+    persistence.findLog = async () => { throw new Error('no physical path'); };
+    persistence.open = async (id, access) => {
+      calls.push([id, access]);
+      return {
+        read: async () => ({ events: [
+          { type: 'turn/start' },
+          { type: 'user/message', time: 123, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'hello' }] } },
+          { type: 'user/message', data: { source: { kind: 'plugin' }, content: 'internal' } },
+          { type: 'assistant/message', time: 124, data: { message: { content: [
+            { type: 'reasoning', text: 'hidden' }, { type: 'text', text: 'world' },
+          ] } } },
+          { type: 'turn/start' },
+        ] }),
+        close: async () => calls.push('closed'),
+      };
+    };
+    const [item] = await mockCtx.workspaceRegistry.listArchivedSessions();
+    assert.equal(item.title, 'Synthetic');
+    assert.equal(item.turnCount, 2);
+    assert.deepEqual((await preview()).body.data.messages, [
+      { role: 'user', content: 'hello', timestamp: 123 },
+      { role: 'assistant', content: 'world', timestamp: 124 },
+    ]);
+    assert.deepEqual(calls, [['sess-1', 'read'], 'closed', ['sess-1', 'read'], 'closed']);
+  });
+
+  test('a failed read closes its handle and differs from an empty session', async () => {
+    let closed = 0;
+    let fail = true;
+    mockCtx.sessionPersistence.open = async () => ({
+      async read() {
+        if (fail) throw new Error('private path');
+        return { events: [] };
+      },
+      async close() { closed++; },
+    });
+    const count = async () => (await mockCtx.workspaceRegistry.listArchivedSessions())[0].turnCount;
+    assert.equal(await count(), null);
+    const response = await preview();
+    assert.equal(response.status, 500);
+    assert.equal(response.body.error.code, 'SESSION_READ_FAILED');
+    assert.doesNotMatch(response.body.error.message, /private path/);
+    fail = false;
+    assert.equal(await count(), 0);
+    assert.deepEqual((await preview()).body.data.messages, []);
+    assert.equal(closed, 4);
+  });
+
   test('GET /messages retrieves session logs', async () => {
     const res = jsonResponse();
     const req = request('GET');
