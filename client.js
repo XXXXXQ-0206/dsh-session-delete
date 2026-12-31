@@ -183,7 +183,7 @@ window.__ModuleLoader__.load({
       link.id = 'dsh-session-recycle-bin-stylesheet';
       link.rel = 'stylesheet';
       // 带版本号做 cache-bust：样式更新后浏览器强制拉取最新，避免命中旧缓存仍显示旧配色。
-      link.href = '/api/session-trash/client.css?v=0.5.2';
+      link.href = '/api/session-trash/client.css?v=0.6.6';
       (document.head ?? document.documentElement).appendChild(link);
     }
 
@@ -550,15 +550,25 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         loadItems();
         const offEvent = ctx?.on?.('workspace/archived-sessions-changed', () => loadItems());
-        const offRpc = ctx?.typert?.on?.('host/archived-sessions-changed', () => loadItems());
+        const offRpc = ctx?.get?.('typert')?.on?.('host/archived-sessions-changed', () => loadItems());
         const offPurge = ctx?.on?.('workspace/session-permanently-deleted', ({ sessionId }) => {
           if (sessionId) purgeFromBrowserSessionStore(ctx, [sessionId]);
           loadItems();
+        });
+        const wsList = ctx?.workspaces?.list ?? ctx?.get?.('workspaces')?.list;
+        let lastArchivedKey = JSON.stringify(wsList?.getSnapshot?.()?.archivedSessionIds ?? []);
+        const offWorkspaces = wsList?.subscribe?.(() => {
+          const nextKey = JSON.stringify(wsList.getSnapshot?.()?.archivedSessionIds ?? []);
+          if (nextKey !== lastArchivedKey) {
+            lastArchivedKey = nextKey;
+            loadItems();
+          }
         });
         return () => {
           offEvent?.();
           offRpc?.();
           offPurge?.();
+          offWorkspaces?.();
         };
       }, [loadItems, ctx]);
 
@@ -1421,6 +1431,21 @@ window.__ModuleLoader__.load({
         )
       );
 
+      // DSH 0.4+ renders settings sidebar icons through `settings.section.icon`.
+      try {
+        ctx.slots.inject('settings.section.icon', () =>
+          ctx.slots.register(
+            {
+              name: 'settings.section.icon',
+              id: 'trash',
+            },
+            () => renderTrashIcon({ width: 16, height: 16 })
+          )
+        );
+      } catch {
+        // Older Harness builds fall back to metadata / DOM icon replacement.
+      }
+
       ctx.slots.inject('conversation.session.header.actions', () =>
         ctx.slots.register(
           {
@@ -1437,7 +1462,7 @@ window.__ModuleLoader__.load({
     }
 
     exports.apply = apply;
-    exports.inject = ['slots', 'connection', 'typert', 'sessions', 'workspaces'];
+    exports.inject = ['slots', 'sessions', 'workspaces'];
 
     return module.exports;
   },

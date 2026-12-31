@@ -45,7 +45,7 @@ This keeps the fast path simple while making irreversible deletion deliberate.
 
 ## Install
 
-Version 0.6.4 targets DeepSeek Harness `0.2.x` (`0.2.0-rc.1` or newer).
+Version 0.6.6 targets DeepSeek Harness `0.2.x` through `0.4.x` (`>=0.2.0-rc.1 <0.5.0-0`).
 
 Install the latest release tarball:
 

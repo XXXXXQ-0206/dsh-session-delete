@@ -45,7 +45,7 @@
 
 ## 安装
 
-0.6.4 面向 DeepSeek Harness `0.2.x`（`0.2.0-rc.1` 及以上）。
+0.6.6 面向 DeepSeek Harness `0.2.x` 至 `0.4.x`（`>=0.2.0-rc.1 <0.5.0-0`）。
 
 安装最新 Release：
 

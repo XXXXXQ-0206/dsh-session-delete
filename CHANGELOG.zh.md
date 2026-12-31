@@ -7,6 +7,16 @@
 
 [English](CHANGELOG.md) | [中文](CHANGELOG.zh.md)
 
+## [0.6.6] - 2026-12-31
+
+### 修复
+
+- 新增 `dsh.manifestVersion: 1` 与 `engines.dsh: ">=0.2.0-rc.1 <0.5.0-0"`，并放宽 DSH/Cordis peer 版本范围，兼容 DeepSeek Harness `0.4.0-rc.2` 及 `0.2.x`。
+- 移除客户端 `exports.inject` 中已失效的 `connection` 与 `typert` 依赖（保留 `['slots', 'sessions', 'workspaces']`），并改为订阅 `workspaces.list` 自动刷新回收站列表。
+- 适配 DSH 0.4 的 v3 工作区记录结构：通过 `registry.environments.mainDirectory(defaultEnvironmentId)` 解析工作区路径，同时保留 v2 `record.path` 回退。
+- 改为委托原型链上的原生 `archiveSession` / `unarchiveSession` 方法（不再硬覆盖），完整保留取消置顶和生命周期事件，卸载时无损恢复原生方法。
+- 通过 DSH `0.4.x` 的 `settings.section.icon` 槽位注册回收站侧边栏图标。
+
 ## [0.6.5] - 2026-11-19
 
 ### 修复

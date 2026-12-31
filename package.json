@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-delete",
-  "version": "0.6.5",
+  "version": "0.6.6",
   "description": "Session recycle bin and permanent delete for DeepSeek Harness.",
   "type": "module",
   "main": "index.js",
@@ -34,6 +34,7 @@
     "url": "https://github.com/XXXXXQ-0206/dsh-session-delete/issues"
   },
   "dsh": {
+    "manifestVersion": 1,
     "displayName": "DSH 会话回收站",
     "description": "会话回收站与彻底删除：侧边栏删除、多选还原、批量清除、活跃会话保护。",
     "homepage": "https://github.com/XXXXXQ-0206/dsh-session-delete",
@@ -47,7 +48,7 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": ">=0.2.0-rc.1 <0.3.0"
+    "@deepseek-ai/dsh": ">=0.2.0-rc.1 <0.5.0-0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh": {
@@ -59,6 +60,7 @@
     "prepublishOnly": "npm test"
   },
   "engines": {
-    "node": ">=22.19"
+    "node": ">=22.19",
+    "dsh": ">=0.2.0-rc.1 <0.5.0-0"
   }
 }

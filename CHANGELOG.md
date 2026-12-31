@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 [English](CHANGELOG.md) | [中文](CHANGELOG.zh.md)
 
+## [0.6.6] - 2026-12-31
+
+### Fixed
+
+- Added `dsh.manifestVersion: 1`, `engines.dsh: ">=0.2.0-rc.1 <0.5.0-0"`, and widened DSH/Cordis peer ranges so the bundle loads on DeepSeek Harness `0.4.0-rc.2` as well as `0.2.x`.
+- Removed obsolete `connection` and `typert` client `inject` dependencies (leaving `['slots', 'sessions', 'workspaces']`) and subscribed to `workspaces.list` for recycle-bin refreshes.
+- Resolved workspace directories from DSH 0.4 v3 workspace records (`defaultEnvironmentId` via `registry.environments.mainDirectory`) with v2 `record.path` fallback.
+- Delegated prototype-level native `archiveSession` / `unarchiveSession` methods instead of shadowing them, preserving pin cleanup and lifecycle hooks while restoring cleanly on unload.
+- Registered the recycle-bin sidebar icon via the `settings.section.icon` slot introduced in DSH `0.4.x`.
+
 ## [0.6.5] - 2026-11-19
 
 ### Fixed

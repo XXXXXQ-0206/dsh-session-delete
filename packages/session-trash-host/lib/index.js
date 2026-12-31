@@ -70,6 +70,35 @@ function resolveLogPath(value) {
   return undefined;
 }
 
+/**
+ * Resolve a workspace entity's primary directory across DSH workspace schemas.
+ * DSH 0.2/0.3 stored `entity.record.path` (v2); DSH 0.4 stores
+ * `entity.record.defaultEnvironmentId` (v3) resolved via `registry.environments`.
+ */
+function workspacePathOf(registry, entity) {
+  const legacyPath = entity?.record?.path;
+  if (typeof legacyPath === 'string' && legacyPath !== '') return legacyPath;
+  const envId = entity?.record?.defaultEnvironmentId ?? entity?.defaultEnvironmentId;
+  if (!envId) return undefined;
+  const environments = registry?.environments;
+  try {
+    if (typeof environments?.mainDirectory === 'function') {
+      const dir = environments.mainDirectory(envId);
+      if (typeof dir === 'string' && dir !== '') return dir;
+    }
+    const env = typeof environments?.get === 'function'
+      ? environments.get(envId)
+      : typeof environments?.require === 'function'
+      ? environments.require(envId)
+      : undefined;
+    const firstPath = env?.resources?.[0]?.path;
+    if (typeof firstPath === 'string' && firstPath !== '') return firstPath;
+  } catch {
+    // Missing environment metadata falls back to session cwd.
+  }
+  return undefined;
+}
+
 /* ------------------------------------------------------------------ */
 /*  Helper: Broadcast session state change                             */
 /* ------------------------------------------------------------------ */
@@ -238,8 +267,44 @@ function patchWorkspaceRegistry(registry, ctx) {
     return fn();
   };
 
+  // Only delegate to prototype-level native methods (DSH 0.4+ WorkspaceRegistry),
+  // never to an untagged own-property closure leaked by a <= v0.3.1 fiber.
+  const proto = Object.getPrototypeOf(registry);
+  const nativeArchive = typeof proto?.archiveSession === 'function' && !proto.archiveSession[TRASH_PATCH]
+    ? proto.archiveSession
+    : undefined;
+  const nativeUnarchive = typeof proto?.unarchiveSession === 'function' && !proto.unarchiveSession[TRASH_PATCH]
+    ? proto.unarchiveSession
+    : undefined;
+
   // ── archiveSession ────────────────────────────────────────────────
-  registry.archiveSession = function archiveSession(sessionId, title) {
+  registry.archiveSession = function archiveSession(sessionId, titleOrOptions) {
+    const title = typeof titleOrOptions === 'string' ? titleOrOptions : undefined;
+    const options = titleOrOptions && typeof titleOrOptions === 'object' ? titleOrOptions : undefined;
+    if (nativeArchive) {
+      return (async () => {
+        const result = await nativeArchive.call(registry, sessionId, options);
+        if (title) {
+          await runInQueue(async () => {
+            const state = registry.requireState?.();
+            if (!state) return;
+            const currentTitles = state.archivedTitles ?? {};
+            if (currentTitles[sessionId] !== title) {
+              try {
+                await registry.setState({
+                  ...state,
+                  archivedTitles: { ...currentTitles, [sessionId]: title },
+                });
+              } catch {
+                // Schema-strict hosts (DSH 0.4+) derive titles from session logs.
+              }
+            }
+          });
+        }
+        notifyArchivedSessionsChanged(ctx, registry.requireState?.()?.archivedSessionIds ?? []);
+        return result;
+      })();
+    }
     return runInQueue(async () => {
       const state = registry.requireState?.();
       if (!state) return;
@@ -261,6 +326,13 @@ function patchWorkspaceRegistry(registry, ctx) {
 
   // ── unarchiveSession ──────────────────────────────────────────────
   registry.unarchiveSession = function unarchiveSession(sessionId) {
+    if (nativeUnarchive) {
+      return (async () => {
+        const result = await nativeUnarchive.call(registry, sessionId);
+        notifyArchivedSessionsChanged(ctx, registry.requireState?.()?.archivedSessionIds ?? []);
+        return result;
+      })();
+    }
     return runInQueue(async () => {
       const state = registry.requireState?.();
       if (!state || !state.archivedSessionIds.includes(sessionId)) return;
@@ -450,7 +522,7 @@ function patchWorkspaceRegistry(registry, ctx) {
         for (const sid of entity.record?.sessionIds ?? []) {
           if (archivedIds.includes(sid) && !workspaceBySession.has(sid)) {
             workspaceBySession.set(sid, {
-              workspacePath: entity.record.path,
+              workspacePath: workspacePathOf(registry, entity),
               workspaceTitle: entity.record.title,
             });
           }
@@ -523,7 +595,8 @@ function patchWorkspaceRegistry(registry, ctx) {
     const workspaceGrouped = new Map();
     if (entities) {
       for (const entity of entities.values()) {
-        const path = entity.record.path;
+        const path = workspacePathOf(registry, entity);
+        if (!path) continue;
         workspaceOrder.push(path);
         workspaceGrouped.set(path, { path, title: entity.record.title, items: [] });
       }
@@ -693,7 +766,7 @@ function registerRoutes(ctx) {
         for (const sid of entity.record?.sessionIds ?? []) {
           if (!wsBySession.has(sid)) {
             wsBySession.set(sid, {
-              workspacePath: entity.record.path,
+              workspacePath: workspacePathOf(registry, entity),
               workspaceTitle: entity.record.title,
             });
           }

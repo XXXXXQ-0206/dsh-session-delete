@@ -353,4 +353,72 @@ describe('Session Trash Host HTTP Routes', () => {
     assert.strictEqual(res.status, 400);
     assert.strictEqual(res.body.ok, false);
   });
+
+  test('v3 workspace records resolve paths via registry.environments.mainDirectory', async () => {
+    const v3State = { archivedSessionIds: ['sess-v3'], pinnedSessionIds: ['sess-new'] };
+    const nativeCalls = [];
+    class FakeWorkspaceRegistry {
+      constructor() {
+        this.entities = new Map([
+          [
+            'ws-v3',
+            {
+              record: { defaultEnvironmentId: 'env-1', title: 'V3 Project', sessionIds: ['sess-v3'] },
+              detachSession: async () => {},
+            },
+          ],
+        ]);
+        this.environments = {
+          mainDirectory: (id) => (id === 'env-1' ? '/work/v3-proj' : undefined),
+        };
+      }
+      requireState() {
+        return v3State;
+      }
+      async setState(next) {
+        Object.assign(v3State, next);
+      }
+      enqueueOperation(fn) {
+        return fn();
+      }
+      async archiveSession(sessionId, options) {
+        nativeCalls.push(['archive', sessionId, options]);
+        if (!v3State.archivedSessionIds.includes(sessionId)) {
+          v3State.archivedSessionIds = [...v3State.archivedSessionIds, sessionId];
+        }
+        v3State.pinnedSessionIds = v3State.pinnedSessionIds.filter((id) => id !== sessionId);
+      }
+      async unarchiveSession(sessionId) {
+        nativeCalls.push(['unarchive', sessionId]);
+        v3State.archivedSessionIds = v3State.archivedSessionIds.filter((id) => id !== sessionId);
+      }
+    }
+    const registry = new FakeWorkspaceRegistry();
+    const localRoutes = [];
+    const localCtx = {
+      ...mockCtx,
+      workspaceRegistry: registry,
+      webServer: {
+        register: (route) => {
+          localRoutes.push(route);
+          return () => {};
+        },
+      },
+    };
+    const host = new SessionTrashHost(localCtx);
+    await host[Symbol.for('cordis.init')]();
+    const listItems = await registry.listArchivedSessions();
+    assert.strictEqual(listItems[0].workspacePath, '/work/v3-proj');
+    assert.strictEqual(listItems[0].workspaceTitle, 'V3 Project');
+    await registry.archiveSession('sess-new', 'Title');
+    await registry.unarchiveSession('sess-v3');
+    assert.deepStrictEqual(nativeCalls, [
+      ['archive', 'sess-new', undefined],
+      ['unarchive', 'sess-v3'],
+    ]);
+    assert.deepStrictEqual(v3State.pinnedSessionIds, []);
+    host.dispose();
+    assert.strictEqual(Object.hasOwn(registry, 'archiveSession'), false);
+    assert.strictEqual(registry.archiveSession, FakeWorkspaceRegistry.prototype.archiveSession);
+  });
 });
